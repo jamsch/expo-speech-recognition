@@ -1,5 +1,11 @@
 # expo-speech-recognition
 
+## 58.0.2
+
+### Patch Changes
+
+- f3129dc: fix(ios): emit a `not-allowed` error when `requiresOnDeviceRecognition` is set but on-device recognition is unavailable for the locale, instead of silently falling back to network recognition
+
 ## 58.0.1
 
 ### Patch Changes
