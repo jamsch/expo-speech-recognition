@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import AVFoundation
 
 public class MicrophoneRequester: NSObject, EXPermissionsRequester {
   static public func permissionType() -> String {
