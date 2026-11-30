@@ -1,5 +1,11 @@
 # expo-speech-recognition
 
+## 58.1.0
+
+### Minor Changes
+
+- b1b1bf5: feat(ios): add a Package.swift for Expo's SwiftPM preview. CocoaPods builds don't change. SwiftPM builds need `expo` 58.0.19 or later.
+
 ## 58.0.2
 
 ### Patch Changes
