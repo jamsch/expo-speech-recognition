@@ -43,6 +43,10 @@ android/keystores/debug.keystore
 #
 example/ios/Pods
 
+# Swift Package Manager
+.build/
+.swiftpm/
+
 # Ruby
 example/vendor/
 
