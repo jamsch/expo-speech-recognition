@@ -208,8 +208,12 @@ export class ExpoWebSpeechRecognition implements SpeechRecognition {
    */
   androidRecognitionServicePackage: ExpoSpeechRecognitionOptions["androidRecognitionServicePackage"];
 
-  // keyed by listener function
-  #subscriptionMap: Map<SpeechListener<any>, EventSubscription[]> = new Map();
+  #subscriptions: {
+    type: keyof SpeechRecognitionEventMap;
+    listener: SpeechListener<any>;
+    capture: boolean;
+    subscription: EventSubscription;
+  }[] = [];
 
   start() {
     ExpoSpeechRecognitionModule.requestPermissionsAsync().then(() => {
@@ -356,18 +360,28 @@ export class ExpoWebSpeechRecognition implements SpeechRecognition {
     listener: SpeechListener<K>,
     options?: boolean | AddEventListenerOptions,
   ): void {
+    const capture = typeof options === "boolean" ? options : !!options?.capture;
+    if (
+      this.#subscriptions.some(
+        (entry) =>
+          entry.type === type &&
+          entry.listener === listener &&
+          entry.capture === capture,
+      )
+    ) {
+      return;
+    }
+
     const once = typeof options === "object" && options.once;
 
     // If the user opts in to only listening once,
     // wrap the listener in a function that removes the listener
     const wrappedListener = once
       ? (((ev) => {
+          // Remove before invoking the callback so nested delivery and
+          // registrations made inside the callback keep their own lifetime.
+          this.removeEventListener(type, listener, capture);
           listener.call(this, ev);
-          // remove the listeners from the map
-          for (const sub of this.#subscriptionMap.get(listener) ?? []) {
-            sub.remove();
-          }
-          this.#subscriptionMap.delete(listener);
         }) as SpeechListener<K>)
       : listener;
 
@@ -386,9 +400,7 @@ export class ExpoWebSpeechRecognition implements SpeechRecognition {
       enhancedEvent.nativeListener,
     );
 
-    // Store the subscriptions so we can remove them later
-    // This is keyed by the listener function so we can remove all subscriptions for a given listener
-    this.#subscriptionMap.set(listener, [subscription]);
+    this.#subscriptions.push({ type, listener, capture, subscription });
   }
 
   removeEventListener<K extends keyof SpeechRecognitionEventMap>(
@@ -399,12 +411,16 @@ export class ExpoWebSpeechRecognition implements SpeechRecognition {
     ) => any,
     options?: boolean | EventListenerOptions | undefined,
   ): void {
-    const subscriptions = this.#subscriptionMap.get(listener);
-    if (subscriptions) {
-      for (const subscription of subscriptions) {
-        subscription.remove();
-      }
-      this.#subscriptionMap.delete(listener);
+    const capture = typeof options === "boolean" ? options : !!options?.capture;
+    const index = this.#subscriptions.findIndex(
+      (entry) =>
+        entry.type === type &&
+        entry.listener === listener &&
+        entry.capture === capture,
+    );
+    if (index !== -1) {
+      const [registration] = this.#subscriptions.splice(index, 1);
+      registration?.subscription.remove();
     }
   }
 
