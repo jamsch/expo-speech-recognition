@@ -137,21 +137,21 @@ actor ExpoSpeechRecognizer: ObservableObject {
     audioStartHandler: @escaping (String?, Double) -> Void,
     audioEndHandler: @escaping (String?, Double) -> Void,
     volumeChangeHandler: @escaping (Float) -> Void
-  ) {
+  ) async {
+    guard !Task.isCancelled else { return }
     self.endHandler = endHandler
     self.audioEndHandler = audioEndHandler
     self.volumeChangeHandler = volumeChangeHandler
     self.errorHandler = errorHandler
-    Task {
-      await startRecognizer(
-        options: options,
-        resultHandler: resultHandler,
-        errorHandler: errorHandler,
-        startHandler: startHandler,
-        speechStartHandler: speechStartHandler,
-        audioStartHandler: audioStartHandler
-      )
-    }
+    // Awaited rather than spawned, so the caller's cancellation still applies after the actor hop.
+    await startRecognizer(
+      options: options,
+      resultHandler: resultHandler,
+      errorHandler: errorHandler,
+      startHandler: startHandler,
+      speechStartHandler: speechStartHandler,
+      audioStartHandler: audioStartHandler
+    )
   }
 
   /// Stops the speech recognizer.
@@ -173,10 +173,8 @@ actor ExpoSpeechRecognizer: ObservableObject {
   /// Cancels the current speech recognition task.
   /// This is different from `stop` in that the recognition task is immediately cancelled and no
   /// final result is emitted.
-  @MainActor func abort() {
-    Task {
-      await reset(andEmitEnd: true)
-    }
+  @MainActor func abort() async {
+    await reset(andEmitEnd: true)
   }
 
   ///
@@ -210,6 +208,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
     speechStartHandler: @escaping () -> Void,
     audioStartHandler: @escaping (String?, Double) -> Void
   ) {
+    guard !Task.isCancelled else { return }
     // Reset the speech recognizer before starting
     reset(andEmitEnd: false)
 

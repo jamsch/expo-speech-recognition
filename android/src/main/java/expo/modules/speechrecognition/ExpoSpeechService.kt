@@ -633,7 +633,6 @@ class ExpoSpeechService(
                 ),
             )
         }
-        log("onResults(), results: $resultsList")
 
         teardownAndEnd()
     }
@@ -643,7 +642,6 @@ class ExpoSpeechService(
         // Avoid sending result event if there was an empty result, or the first result is an empty string
         val nonEmptyStrings = partialResultsList.filter { it["transcript"]?.toString()?.isNotEmpty() ?: false }
 
-        log("onPartialResults(), results: $nonEmptyStrings")
         if (nonEmptyStrings.isNotEmpty()) {
             sendEvent("result", mapOf("results" to nonEmptyStrings, "isFinal" to false))
         }
@@ -685,7 +683,6 @@ class ExpoSpeechService(
                 ),
             )
         }
-        log("onSegmentResults(), transcriptions: $resultsList")
 
         // If the user opted to stop
         if (recognitionState == RecognitionState.STOPPING) {

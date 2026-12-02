@@ -440,7 +440,6 @@ class ExpoSpeechRecognitionModule : Module() {
                 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
                 object : RecognitionSupportCallback {
                     override fun onSupportResult(recognitionSupport: RecognitionSupport) {
-                        Log.d("ExpoSpeechService", "onSupportResult() called with recognitionSupport: $recognitionSupport")
                         if (!settled.compareAndSet(false, true)) {
                             return
                         }

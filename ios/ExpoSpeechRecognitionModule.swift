@@ -40,7 +40,26 @@ private func legacyResolveBlock(for promise: Promise) -> EXPromiseResolveBlock {
 
 public class ExpoSpeechRecognitionModule: Module {
 
-  var speechRecognizer: ExpoSpeechRecognizer?
+  @MainActor var speechRecognizer: ExpoSpeechRecognizer?
+
+  // The pending `start()` call. `stop()` and `abort()` cancel it so that a start that is still
+  // waiting on permissions or recognizer setup can't open the microphone afterwards.
+  private let startTaskLock = NSLock()
+  private var startTask: Task<Void, Never>?
+
+  private func cancelStartTask() {
+    startTaskLock.withLock {
+      startTask?.cancel()
+      startTask = nil
+    }
+  }
+
+  private func runStartTask(_ operation: @escaping @MainActor () async -> Void) {
+    startTaskLock.withLock {
+      startTask?.cancel()
+      startTask = Task { await operation() }
+    }
+  }
 
   // Hack for iOS 18 to detect final results
   // See: https://forums.developer.apple.com/forums/thread/762952 for more info
@@ -63,7 +82,8 @@ public class ExpoSpeechRecognitionModule: Module {
 
     OnDestroy {
       // Cancel any running speech recognizers
-      Task {
+      cancelStartTask()
+      Task { @MainActor in
         await speechRecognizer?.abort()
       }
     }
@@ -170,7 +190,7 @@ public class ExpoSpeechRecognitionModule: Module {
     }
 
     AsyncFunction("getStateAsync") { (promise: Promise) in
-      Task {
+      Task { @MainActor in
         let state = await speechRecognizer?.getState()
         promise.resolve(state ?? "inactive")
       }
@@ -178,9 +198,10 @@ public class ExpoSpeechRecognitionModule: Module {
 
     /** Start recognition with args: lang, interimResults, maxAlternatives */
     Function("start") { (options: SpeechRecognitionOptions) in
-      Task {
+      runStartTask { [self] in
         do {
           let currentLocale = await speechRecognizer?.getLocale()
+          guard !Task.isCancelled else { return }
 
           // Reset the previous result
           self.previousResult = nil
@@ -199,13 +220,17 @@ public class ExpoSpeechRecognitionModule: Module {
               return
             }
 
-            self.speechRecognizer = try await ExpoSpeechRecognizer(
+            let recognizer = try await ExpoSpeechRecognizer(
               locale: locale
             )
+            guard !Task.isCancelled else { return }
+            self.speechRecognizer = recognizer
           }
 
           if !options.requiresOnDeviceRecognition {
-            guard await SFSpeechRecognizer.hasAuthorizationToRecognize() else {
+            let authorized = await SFSpeechRecognizer.hasAuthorizationToRecognize()
+            guard !Task.isCancelled else { return }
+            guard authorized else {
               sendErrorAndStop(
                 error: "not-allowed",
                 message: RecognizerError.notAuthorizedToRecognize.message
@@ -214,7 +239,9 @@ public class ExpoSpeechRecognitionModule: Module {
             }
           }
 
-          guard await AVAudioSession.sharedInstance().hasPermissionToRecord() else {
+          let hasPermissionToRecord = await AVAudioSession.sharedInstance().hasPermissionToRecord()
+          guard !Task.isCancelled else { return }
+          guard hasPermissionToRecord else {
             sendErrorAndStop(
               error: "not-allowed",
               message: RecognizerError.notPermittedToRecord.message
@@ -261,6 +288,7 @@ public class ExpoSpeechRecognitionModule: Module {
             }
           )
         } catch {
+          guard !Task.isCancelled else { return }
           self.sendEvent(
             "error",
             [
@@ -364,9 +392,10 @@ public class ExpoSpeechRecognitionModule: Module {
     }
 
     Function("stop") { () -> Void in
-      Task {
+      cancelStartTask()
+      Task { @MainActor in
         if let recognizer = speechRecognizer {
-          await recognizer.stop()
+          recognizer.stop()
         } else {
           sendEvent("end")
         }
@@ -374,7 +403,8 @@ public class ExpoSpeechRecognitionModule: Module {
     }
 
     Function("abort") { () -> Void in
-      Task {
+      cancelStartTask()
+      Task { @MainActor in
         sendEvent("error", ["error": "aborted", "message": "Speech recognition aborted."])
 
         if let recognizer = speechRecognizer {
