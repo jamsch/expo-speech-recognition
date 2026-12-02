@@ -334,7 +334,6 @@ class ExpoSpeechService(
                 throw Exception("Audio source is only supported on Android 13 and above")
             }
 
-            log("Transcribing audio from local file: ${options.audioSource.uri}")
             val file = resolveSourceUri(options.audioSource.uri)
 
             // The file should exist, otherwise throw an error
@@ -382,7 +381,6 @@ class ExpoSpeechService(
             // Optional list of strings, towards which the recognizer should bias the recognition results.
             // These are separate from the device context.
             val strings = ArrayList(contextualStrings)
-            log("biasing strings: ${strings.joinToString(", ")}")
             intent.putExtra(
                 RecognizerIntent.EXTRA_BIASING_STRINGS,
                 // List<String> -> ArrayList<java.lang.String>
