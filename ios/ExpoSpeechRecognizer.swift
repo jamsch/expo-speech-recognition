@@ -138,7 +138,6 @@ actor ExpoSpeechRecognizer: ObservableObject {
     audioEndHandler: @escaping (String?, Double) -> Void,
     volumeChangeHandler: @escaping (Float) -> Void
   ) async {
-    guard !Task.isCancelled else { return }
     self.endHandler = endHandler
     self.audioEndHandler = audioEndHandler
     self.volumeChangeHandler = volumeChangeHandler

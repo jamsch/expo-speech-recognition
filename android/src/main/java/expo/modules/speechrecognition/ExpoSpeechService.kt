@@ -380,7 +380,6 @@ class ExpoSpeechService(
         if (!contextualStrings.isNullOrEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Optional list of strings, towards which the recognizer should bias the recognition results.
             // These are separate from the device context.
-            val strings = ArrayList(contextualStrings)
             intent.putExtra(
                 RecognizerIntent.EXTRA_BIASING_STRINGS,
                 // List<String> -> ArrayList<java.lang.String>

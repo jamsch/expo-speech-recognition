@@ -207,7 +207,8 @@ public class ExpoSpeechRecognitionModule: Module {
           self.previousResult = nil
 
           // Re-create the speech recognizer when locales change
-          if self.speechRecognizer == nil || currentLocale != options.lang {
+          var recognizer = self.speechRecognizer
+          if recognizer == nil || currentLocale != options.lang {
             guard let locale = resolveLocale(localeIdentifier: options.lang) else {
               let availableLocales = SFSpeechRecognizer.supportedLocales().map { $0.identifier }
                 .joined(separator: ", ")
@@ -220,11 +221,10 @@ public class ExpoSpeechRecognitionModule: Module {
               return
             }
 
-            let recognizer = try await ExpoSpeechRecognizer(
+            recognizer = try await ExpoSpeechRecognizer(
               locale: locale
             )
             guard !Task.isCancelled else { return }
-            self.speechRecognizer = recognizer
           }
 
           if !options.requiresOnDeviceRecognition {
@@ -249,8 +249,11 @@ public class ExpoSpeechRecognitionModule: Module {
             return
           }
 
+          // Stored only now, so `stop()` and `abort()` never find a recognizer without handlers
+          self.speechRecognizer = recognizer
+
           // Start recognition!
-          await speechRecognizer?.start(
+          await recognizer?.start(
             options: options,
             resultHandler: { [weak self] result in
               self?.handleRecognitionResult(result, maxAlternatives: options.maxAlternatives)
