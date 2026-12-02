@@ -1,5 +1,11 @@
 # expo-speech-recognition
 
+## 58.1.1
+
+### Patch Changes
+
+- 22b1886: Fix compatibility-wrapper listener identity so event types and capture options stay independent, duplicate listeners are ignored, and once listeners are removed before their callbacks run.
+
 ## 58.1.0
 
 ### Minor Changes
