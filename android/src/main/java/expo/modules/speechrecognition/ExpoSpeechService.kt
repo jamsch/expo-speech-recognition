@@ -404,8 +404,6 @@ class ExpoSpeechService(
         val language = options.lang.takeIf { it.isNotEmpty() } ?: Locale.getDefault().toString()
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
 
-        log("androidIntentOptions: ${options.androidIntentOptions}")
-
         // Add any additional intent extras provided by the user
         options.androidIntentOptions?.forEach { (key, value) ->
             // Use reflection to set the extra
@@ -413,7 +411,6 @@ class ExpoSpeechService(
             val field = RecognizerIntent::class.java.getDeclaredField(key)
             val fieldValue = field.get(null) as? String
 
-            log("Resolved key $key -> $fieldValue with value: $value (${value.javaClass.name})")
             when (value) {
                 is Boolean -> intent.putExtra(fieldValue, value)
                 is Int -> intent.putExtra(fieldValue, value)
