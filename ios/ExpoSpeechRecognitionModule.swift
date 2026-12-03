@@ -249,6 +249,12 @@ public class ExpoSpeechRecognitionModule: Module {
             return
           }
 
+          // End the session of the recognizer that is being replaced (the locale changed)
+          if let previous = self.speechRecognizer, previous !== recognizer {
+            await previous.reset()
+            guard !Task.isCancelled else { return }
+          }
+
           // Stored only now, so `stop()` and `abort()` never find a recognizer without handlers
           self.speechRecognizer = recognizer
 

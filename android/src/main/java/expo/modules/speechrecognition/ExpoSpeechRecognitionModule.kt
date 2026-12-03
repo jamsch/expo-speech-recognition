@@ -217,7 +217,6 @@ class ExpoSpeechRecognitionModule : Module() {
             }
 
             Function("abort") {
-                sendEvent("error", mapOf("error" to "aborted", "message" to "Speech recognition aborted.", "code" to -1))
                 expoSpeechService.abort()
             }
 
