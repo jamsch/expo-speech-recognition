@@ -1,6 +1,6 @@
 {
   "name": "expo-speech-recognition",
-  "version": "58.1.1",
+  "version": "58.1.2",
   "description": "Speech Recognition for React Native Expo projects",
   "main": "build/index.js",
   "types": "build/index.d.ts",
