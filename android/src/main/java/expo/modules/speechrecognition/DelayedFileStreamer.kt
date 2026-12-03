@@ -217,7 +217,6 @@ class DelayedFileStreamer {
 
         val buffer = ByteArray(bufferSize)
 
-        Log.d("ExpoSpeechService", "file path: ${file.absolutePath}")
         FileInputStream(file).use { fileInputStream ->
             audioTrack.play()
             var bytesRead: Int

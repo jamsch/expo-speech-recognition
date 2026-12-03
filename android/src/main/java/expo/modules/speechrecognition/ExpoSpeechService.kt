@@ -19,6 +19,7 @@ import android.util.Log
 import java.io.File
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SpeechRecognitionErrorEvent(
     val error: String,
@@ -51,6 +52,12 @@ class ExpoSpeechService(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var options: SpeechRecognitionOptions
+
+    /** Bumped by start() and abort(), so that abort() cancels a start() that hasn't run yet */
+    private val startGeneration = AtomicInteger()
+
+    /** Whether "audiostart" was emitted without a matching "audioend" yet */
+    private var hasEmittedAudioStart = false
     private var lastVolumeChangeEventTime: Long = 0L
 
     /** Audio recorder for persisting audio */
@@ -115,7 +122,12 @@ class ExpoSpeechService(
     /** Starts speech recognition */
     fun start(options: SpeechRecognitionOptions) {
         this.options = options
+        val generation = startGeneration.incrementAndGet()
         mainHandler.post {
+            if (generation != startGeneration.get()) {
+                // abort() or a newer start() was called before this one ran
+                return@post
+            }
             log("Start recognition.")
 
             // Destroy any previous SpeechRecognizer / audio recorder
@@ -151,6 +163,7 @@ class ExpoSpeechService(
 
                 delayedFileStreamer?.startStreaming()
 
+                hasEmittedAudioStart = true
                 sendEvent(
                     "audiostart",
                     mapOf(
@@ -178,6 +191,11 @@ class ExpoSpeechService(
      */
     private fun stopRecording() {
         audioRecorder?.stop()
+        if (!hasEmittedAudioStart) {
+            audioRecorder = null
+            return
+        }
+        hasEmittedAudioStart = false
         val timestamp = audioRecorder?.stoppedAtMillis ?: System.currentTimeMillis()
         if (audioRecorder?.outputFile != null) {
             val uri = audioRecorder?.outputFile?.absolutePath?.let { "file://$it" }
@@ -206,6 +224,11 @@ class ExpoSpeechService(
      */
     fun stop() {
         mainHandler.post {
+            if (speech == null) {
+                // Nothing is running, e.g. recognition ended just before this call
+                teardownAndEnd()
+                return@post
+            }
             recognitionState = RecognitionState.STOPPING
             try {
                 speech?.stopListening()
@@ -223,6 +246,11 @@ class ExpoSpeechService(
      * final result is emitted.
      */
     fun abort() {
+        startGeneration.incrementAndGet()
+        // Posted, so that it can't overtake the events of a start() that is running on the main thread
+        mainHandler.post {
+            sendEvent("error", mapOf("error" to "aborted", "message" to "Speech recognition aborted.", "code" to -1))
+        }
         teardownAndEnd()
     }
 
@@ -237,10 +265,22 @@ class ExpoSpeechService(
 
     /**
      * Stops speech recognition, recording and updates state
+     *
+     * @param onlyIfActive Skip the teardown when the session has already been torn down.
+     * Recognizer callbacks can overlap (e.g. onError + onEndOfSegmentedSession) and should emit a single "end" event.
      */
-    private fun teardownAndEnd(state: RecognitionState = RecognitionState.INACTIVE) {
+    private fun teardownAndEnd(
+        state: RecognitionState = RecognitionState.INACTIVE,
+        onlyIfActive: Boolean = false,
+    ) {
+        if (onlyIfActive && speech == null) {
+            return
+        }
         recognitionState = RecognitionState.STOPPING
         mainHandler.post {
+            if (onlyIfActive && speech == null) {
+                return@post
+            }
             try {
                 speech?.cancel()
             } catch (e: Exception) {
@@ -334,7 +374,6 @@ class ExpoSpeechService(
                 throw Exception("Audio source is only supported on Android 13 and above")
             }
 
-            log("Transcribing audio from local file: ${options.audioSource.uri}")
             val file = resolveSourceUri(options.audioSource.uri)
 
             // The file should exist, otherwise throw an error
@@ -381,8 +420,6 @@ class ExpoSpeechService(
         if (!contextualStrings.isNullOrEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Optional list of strings, towards which the recognizer should bias the recognition results.
             // These are separate from the device context.
-            val strings = ArrayList(contextualStrings)
-            log("biasing strings: ${strings.joinToString(", ")}")
             intent.putExtra(
                 RecognizerIntent.EXTRA_BIASING_STRINGS,
                 // List<String> -> ArrayList<java.lang.String>
@@ -407,8 +444,6 @@ class ExpoSpeechService(
         val language = options.lang.takeIf { it.isNotEmpty() } ?: Locale.getDefault().toString()
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
 
-        log("androidIntentOptions: ${options.androidIntentOptions}")
-
         // Add any additional intent extras provided by the user
         options.androidIntentOptions?.forEach { (key, value) ->
             // Use reflection to set the extra
@@ -416,7 +451,6 @@ class ExpoSpeechService(
             val field = RecognizerIntent::class.java.getDeclaredField(key)
             val fieldValue = field.get(null) as? String
 
-            log("Resolved key $key -> $fieldValue with value: $value (${value.javaClass.name})")
             when (value) {
                 is Boolean -> intent.putExtra(fieldValue, value)
                 is Int -> intent.putExtra(fieldValue, value)
@@ -543,7 +577,7 @@ class ExpoSpeechService(
         }
 
         sendEvent("error", mapOf("error" to errorInfo.error, "message" to errorInfo.message, "code" to error))
-        teardownAndEnd(RecognitionState.ERROR)
+        teardownAndEnd(RecognitionState.ERROR, onlyIfActive = true)
         log("onError() - ${errorInfo.error}: ${errorInfo.message} - code: $error")
     }
 
@@ -633,9 +667,8 @@ class ExpoSpeechService(
                 ),
             )
         }
-        log("onResults(), results: $resultsList")
 
-        teardownAndEnd()
+        teardownAndEnd(onlyIfActive = true)
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
@@ -643,7 +676,6 @@ class ExpoSpeechService(
         // Avoid sending result event if there was an empty result, or the first result is an empty string
         val nonEmptyStrings = partialResultsList.filter { it["transcript"]?.toString()?.isNotEmpty() ?: false }
 
-        log("onPartialResults(), results: $nonEmptyStrings")
         if (nonEmptyStrings.isNotEmpty()) {
             sendEvent("result", mapOf("results" to nonEmptyStrings, "isFinal" to false))
         }
@@ -685,17 +717,16 @@ class ExpoSpeechService(
                 ),
             )
         }
-        log("onSegmentResults(), transcriptions: $resultsList")
 
         // If the user opted to stop
         if (recognitionState == RecognitionState.STOPPING) {
-            teardownAndEnd()
+            teardownAndEnd(onlyIfActive = true)
         }
     }
 
     override fun onEndOfSegmentedSession() {
         log("onEndOfSegmentedSession()")
-        teardownAndEnd()
+        teardownAndEnd(onlyIfActive = true)
     }
 
     override fun onEvent(

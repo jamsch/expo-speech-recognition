@@ -47,6 +47,10 @@ actor ExpoSpeechRecognizer: ObservableObject {
   private var stoppedListening = false
   /// Epoch milliseconds when the audio engine stopped
   private var audioEndTimestampMillis: Double?
+  /// Whether "audiostart" was emitted without a matching "audioend" yet
+  private var hasEmittedAudioStart = false
+  /// Identifies the current recognition task, so that callbacks from a replaced task can be ignored
+  private var recognitionGeneration = 0
 
   /// Detection timer, for non-continuous speech recognition
   @MainActor var detectionTimer: Timer?
@@ -137,21 +141,20 @@ actor ExpoSpeechRecognizer: ObservableObject {
     audioStartHandler: @escaping (String?, Double) -> Void,
     audioEndHandler: @escaping (String?, Double) -> Void,
     volumeChangeHandler: @escaping (Float) -> Void
-  ) {
+  ) async {
     self.endHandler = endHandler
     self.audioEndHandler = audioEndHandler
     self.volumeChangeHandler = volumeChangeHandler
     self.errorHandler = errorHandler
-    Task {
-      await startRecognizer(
-        options: options,
-        resultHandler: resultHandler,
-        errorHandler: errorHandler,
-        startHandler: startHandler,
-        speechStartHandler: speechStartHandler,
-        audioStartHandler: audioStartHandler
-      )
-    }
+    // Awaited rather than spawned, so the caller's cancellation still applies after the actor hop.
+    await startRecognizer(
+      options: options,
+      resultHandler: resultHandler,
+      errorHandler: errorHandler,
+      startHandler: startHandler,
+      speechStartHandler: speechStartHandler,
+      audioStartHandler: audioStartHandler
+    )
   }
 
   /// Stops the speech recognizer.
@@ -173,10 +176,8 @@ actor ExpoSpeechRecognizer: ObservableObject {
   /// Cancels the current speech recognition task.
   /// This is different from `stop` in that the recognition task is immediately cancelled and no
   /// final result is emitted.
-  @MainActor func abort() {
-    Task {
-      await reset(andEmitEnd: true)
-    }
+  @MainActor func abort() async {
+    await reset(andEmitEnd: true)
   }
 
   ///
@@ -210,6 +211,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
     speechStartHandler: @escaping () -> Void,
     audioStartHandler: @escaping (String?, Double) -> Void
   ) {
+    guard !Task.isCancelled else { return }
     // Reset the speech recognizer before starting
     reset(andEmitEnd: false)
 
@@ -244,6 +246,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
       } else {
         try prepareMicrophoneRecognition(request: request, options: options)
       }
+      try Task.checkCancellation()
       let audioStartTimestampMillis = Date().timeIntervalSince1970 * 1000
 
       startRecognitionTask(
@@ -256,11 +259,20 @@ actor ExpoSpeechRecognizer: ObservableObject {
         isSourcedFromFile: isSourcedFromFile
       )
 
-      // Emit the "start" event to indicate that speech recognition has started
-      startHandler()
+      hasEmittedAudioStart = true
+      let outputFilePath = outputFileUrl?.absoluteString
+      // Emitted from the main actor, like "end", so that on a restart
+      // the previous session's "end" can't arrive after this "start"
+      Task { @MainActor in
+        // Emit the "start" event to indicate that speech recognition has started
+        startHandler()
 
-      // If user has opted in to recording, emit an "audiostart" event with the path
-      audioStartHandler(outputFileUrl?.absoluteString, audioStartTimestampMillis)
+        // If user has opted in to recording, emit an "audiostart" event with the path
+        audioStartHandler(outputFilePath, audioStartTimestampMillis)
+      }
+    } catch is CancellationError {
+      // `stop()` or `abort()` cancelled this start during setup. They emit the "end" event.
+      reset(andEmitEnd: false)
     } catch {
       errorHandler(error)
       reset(andEmitEnd: true)
@@ -278,11 +290,14 @@ actor ExpoSpeechRecognizer: ObservableObject {
   ) {
     let audioEngine = self.audioEngine
     let shouldRunTimers = !continuous && !isSourcedFromFile
+    recognitionGeneration += 1
+    let generation = recognitionGeneration
 
     self.task = recognizer.recognitionTask(
       with: request,
       resultHandler: { [weak self] result, error in
         self?.recognitionHandler(
+          generation: generation,
           audioEngine: audioEngine,
           result: result,
           error: error,
@@ -348,6 +363,8 @@ actor ExpoSpeechRecognizer: ObservableObject {
     options: SpeechRecognitionOptions
   ) throws {
     try Self.setupAudioSession(options.iosCategory)
+    // Setting up the audio session is slow. Don't open the microphone if the start was cancelled meanwhile.
+    try Task.checkCancellation()
     registerAudioSessionObservers()
     self.audioEngine = AVAudioEngine()
 
@@ -500,12 +517,15 @@ actor ExpoSpeechRecognizer: ObservableObject {
     let filePath = self.outputFileUrl?.absoluteString
     let timestamp = audioEndTimestampMillis ?? Date().timeIntervalSince1970 * 1000
     outputFileUrl = nil
-    Task {
-      await MainActor.run {
+    let shouldEmitAudioEnd = hasEmittedAudioStart
+    hasEmittedAudioStart = false
+    // Not a plain `Task {}`: that would first wait for this actor, which a restart keeps busy,
+    // and deliver the "end" of the previous session after the "start" of the new one
+    Task { @MainActor in
+      if shouldEmitAudioEnd {
         self.audioEndHandler?(filePath, timestamp)
-        self.audioEndHandler = nil
-        self.endHandler?()
       }
+      self.endHandler?()
     }
   }
 
@@ -533,7 +553,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
   }
 
   /// Reset the speech recognizer.
-  private func reset(andEmitEnd: Bool = false) {
+  func reset(andEmitEnd: Bool = false) {
     let taskWasRunning = task != nil
     let shouldEmitEndEvent = andEmitEnd || taskWasRunning || stoppedListening
 
@@ -575,9 +595,6 @@ actor ExpoSpeechRecognizer: ObservableObject {
     // (e.g. in the case of a setup error)
     print("SpeechRecognizer: end")
     if shouldEmitEndEvent {
-      Task { @MainActor in
-        self.errorHandler = nil
-      }
       end()
     }
     audioEndTimestampMillis = nil
@@ -746,12 +763,8 @@ actor ExpoSpeechRecognizer: ObservableObject {
       Task { [weak self] in
         let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         let type = typeValue.flatMap(AVAudioSession.InterruptionType.init(rawValue:))
-        let taskState = await self?.task?.state
-        if type == .began && (taskState == .running || taskState == .starting) {
-          // Emit "interrupted" error event
-          await self?.emitError(.audioSessionInterrupted)
-          // Force-stop the recognition task and emit the "end" event
-          await self?.reset(andEmitEnd: true)
+        if type == .began {
+          await self?.handleAudioInterruptionBegan()
         }
       }
     }
@@ -763,17 +776,27 @@ actor ExpoSpeechRecognizer: ObservableObject {
     ) { [weak self] _ in
       let appState = UIApplication.shared.applicationState
       Task { [weak self] in
-        let taskState = await self?.task?.state
-        await self?.handleAudioRouteChange(taskState: taskState, appState: appState)
+        await self?.handleAudioRouteChange(appState: appState)
       }
     }
 
   }
 
-  private func handleAudioRouteChange(
-    taskState: SFSpeechRecognitionTaskState?,
-    appState: UIApplication.State
-  ) {
+  private func handleAudioInterruptionBegan() {
+    // Read the task state here, on the actor, so it can't go stale before we act on it
+    let taskState = task?.state
+    guard taskState == .running || taskState == .starting else {
+      return
+    }
+    // Emit "interrupted" error event
+    emitError(.audioSessionInterrupted)
+    // Force-stop the recognition task and emit the "end" event
+    reset(andEmitEnd: true)
+  }
+
+  private func handleAudioRouteChange(appState: UIApplication.State) {
+    // Read the task state here, on the actor, so it can't go stale before we act on it
+    let taskState = task?.state
     // We only care about route changes when the recognizer is active
     if taskState == .running || taskState == .starting {
       // App deactivation can emit a route change while the audio session is
@@ -927,7 +950,20 @@ actor ExpoSpeechRecognizer: ObservableObject {
     ExtAudioFileWrite(audioFileRef, convertedBuffer.frameLength, convertedBuffer.audioBufferList)
   }
 
+  /// The recognition task for `generation`, or nil once it has ended or been replaced by a newer one
+  private func task(forGeneration generation: Int) -> SFSpeechRecognitionTask? {
+    return generation == recognitionGeneration ? task : nil
+  }
+
+  private func reset(ifGeneration generation: Int) {
+    guard generation == recognitionGeneration else {
+      return
+    }
+    reset()
+  }
+
   nonisolated private func recognitionHandler(
+    generation: Int,
     audioEngine: AVAudioEngine?,
     result: SFSpeechRecognitionResult?,
     error: Error?,
@@ -954,7 +990,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
 
     if let result: SFSpeechRecognitionResult, shouldEmitResult {
       Task { @MainActor in
-        let taskState = await task?.state
+        let taskState = await task(forGeneration: generation)?.state
         // Make sure the task is running before emitting the result
         if taskState != .none {
           resultHandler(result)
@@ -965,7 +1001,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
     if let error: Error {
       // TODO: don't emit no-speech if there were already interim results
       Task { @MainActor in
-        if await task != nil {
+        if await task(forGeneration: generation) != nil {
           // Don't emit any errors after the task has finished
           errorHandler(error)
         }
@@ -976,7 +1012,7 @@ actor ExpoSpeechRecognizer: ObservableObject {
       || receivedFinalResult
     {
       Task { @MainActor in
-        await reset()
+        await reset(ifGeneration: generation)
       }
       return
     }
