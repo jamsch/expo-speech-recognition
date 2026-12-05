@@ -278,6 +278,9 @@ ExpoSpeechRecognitionModule.start({
   },
   // [Default: undefined] The package name of the speech recognition service to use.
   androidRecognitionServicePackage: "com.google.android.tts",
+  // [Default: false] Android only. Pause other apps' playback (music, podcasts)
+  // while recognizing from the microphone, and let it resume afterwards.
+  androidAudioFocus: true,
   // [Default: unspecified] The type of speech recognition being performed.
   iosTaskHint: "unspecified", // "unspecified" | "dictation" | "search" | "confirmation"
   // [Default: undefined] The audio session category and options to use.

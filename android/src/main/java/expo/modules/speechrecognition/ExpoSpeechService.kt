@@ -5,7 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -69,6 +72,11 @@ class ExpoSpeechService(
 
     private var lastDetectedLanguage: String? = null
     private var lastLanguageConfidence: Float? = null
+
+    /** Audio focus held during recognition when `androidAudioFocus` is enabled */
+    private var hasAudioFocus = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
 
     var recognitionState = RecognitionState.INACTIVE
 
@@ -147,6 +155,13 @@ class ExpoSpeechService(
             soundState = SoundState.INACTIVE
             lastVolumeChangeEventTime = 0L
             try {
+                // Pause other apps' playback (music, podcasts) while listening to the microphone
+                if (options.androidAudioFocus == true && options.audioSource == null) {
+                    requestAudioFocus()
+                } else {
+                    abandonAudioFocus()
+                }
+
                 val intent = createSpeechIntent(options)
                 speech = createSpeechRecognizer(options)
 
@@ -293,12 +308,70 @@ class ExpoSpeechService(
             }
             speech = null
             stopRecording()
+            abandonAudioFocus()
             soundState = SoundState.INACTIVE
             sendEvent("end", null)
             recognitionState = state
             delayedFileStreamer?.close()
             delayedFileStreamer = null
         }
+    }
+
+    /**
+     * Requests transient exclusive audio focus, the focus type Android recommends for speech recognition.
+     * Other apps pause their playback and resume it when the focus is abandoned.
+     */
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) {
+            return
+        }
+        val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val result =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request =
+                    AudioFocusRequest
+                        .Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(
+                            AudioAttributes
+                                .Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build(),
+                        ).setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                        .build()
+                audioFocusRequest = request
+                audioManager.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE,
+                )
+            }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!hasAudioFocus) {
+            audioFocusRequest = null
+        }
+        log("Audio focus request granted: $hasAudioFocus")
+    }
+
+    /** Abandons the audio focus, so that other apps can resume their playback */
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) {
+            return
+        }
+        hasAudioFocus = false
+        val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusChangeListener)
+            }
+        }
+        audioFocusRequest = null
     }
 
     private fun createSpeechIntent(options: SpeechRecognitionOptions): Intent {

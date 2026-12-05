@@ -47,6 +47,13 @@ class SpeechRecognitionOptions : Record {
     @Field
     val androidIntent: String? = RecognizerIntent.ACTION_RECOGNIZE_SPEECH
 
+    /**
+     * Request transient exclusive audio focus while recognizing from the microphone,
+     * so that other apps pause their playback until recognition ends.
+     */
+    @Field
+    val androidAudioFocus: Boolean? = false
+
     @Field
     val iosTaskHint: String? = null
 
