@@ -248,6 +248,26 @@ export type ExpoSpeechRecognitionOptions = {
    */
   androidRecognitionServicePackage?: string;
   /**
+   * [Android only] Request audio focus while recognizing from the microphone.
+   *
+   * Other apps (e.g. music or podcast players) pause their playback when recognition starts,
+   * and resume it when recognition ends.
+   *
+   * This requests [`AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE`](https://developer.android.com/reference/android/media/AudioManager#AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE),
+   * the focus type Android recommends for speech recognition. It has no effect when `audioSource` is set.
+   *
+   * This is mainly useful with `continuous` or `recordingOptions.persist`. Without those,
+   * some recognition services (e.g. Google's) already request audio focus themselves.
+   *
+   * The focus is held for the duration of a session, so if you call `start()` again from the "end" event,
+   * other apps may briefly resume their playback between sessions.
+   *
+   * On iOS, use `iosCategory` to control how other apps' audio is handled.
+   *
+   * Default: false
+   */
+  androidAudioFocus?: boolean;
+  /**
    * Extra options to provide to the Android Recognition intent.
    *
    * For a full list of options, see https://developer.android.com/reference/android/speech/RecognizerIntent
