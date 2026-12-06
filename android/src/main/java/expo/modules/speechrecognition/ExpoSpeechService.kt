@@ -76,7 +76,14 @@ class ExpoSpeechService(
     /** Audio focus held during recognition when `androidAudioFocus` is enabled */
     private var hasAudioFocus = false
     private var audioFocusRequest: AudioFocusRequest? = null
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
+    private val audioFocusChangeListener =
+        AudioManager.OnAudioFocusChangeListener { focusChange ->
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                // Another app took the focus for good, so the next start() has to request it again
+                hasAudioFocus = false
+                audioFocusRequest = null
+            }
+        }
 
     var recognitionState = RecognitionState.INACTIVE
 

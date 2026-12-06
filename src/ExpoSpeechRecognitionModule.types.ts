@@ -256,6 +256,12 @@ export type ExpoSpeechRecognitionOptions = {
    * This requests [`AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE`](https://developer.android.com/reference/android/media/AudioManager#AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE),
    * the focus type Android recommends for speech recognition. It has no effect when `audioSource` is set.
    *
+   * This is mainly useful with `continuous` or `recordingOptions.persist`. Without those,
+   * some recognition services (e.g. Google's) already request audio focus themselves.
+   *
+   * The focus is held for the duration of a session, so if you call `start()` again from the "end" event,
+   * other apps may briefly resume their playback between sessions.
+   *
    * On iOS, use `iosCategory` to control how other apps' audio is handled.
    *
    * Default: false
