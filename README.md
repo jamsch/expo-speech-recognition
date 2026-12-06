@@ -278,7 +278,7 @@ ExpoSpeechRecognitionModule.start({
   },
   // [Default: undefined] The package name of the speech recognition service to use.
   androidRecognitionServicePackage: "com.google.android.tts",
-  // [Default: false] Android only. Pause other apps' playback (music, podcasts)
+  // [Default: false] [Android only] Pause other apps' playback (music, podcasts)
   // while recognizing from the microphone, and let it resume afterwards.
   // Mainly useful with `continuous` or `recordingOptions.persist`: without those,
   // some recognition services (e.g. Google's) already request audio focus themselves.

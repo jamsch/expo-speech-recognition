@@ -76,14 +76,7 @@ class ExpoSpeechService(
     /** Audio focus held during recognition when `androidAudioFocus` is enabled */
     private var hasAudioFocus = false
     private var audioFocusRequest: AudioFocusRequest? = null
-    private val audioFocusChangeListener =
-        AudioManager.OnAudioFocusChangeListener { focusChange ->
-            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                // Another app took the focus for good, so the next start() has to request it again
-                hasAudioFocus = false
-                audioFocusRequest = null
-            }
-        }
+    private var audioFocusChangeListener: AudioManager.OnAudioFocusChangeListener? = null
 
     var recognitionState = RecognitionState.INACTIVE
 
@@ -333,6 +326,17 @@ class ExpoSpeechService(
             return
         }
         val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        // One listener per request, so that a late callback for an earlier request can be told apart
+        val listener =
+            object : AudioManager.OnAudioFocusChangeListener {
+                override fun onAudioFocusChange(focusChange: Int) {
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS && audioFocusChangeListener === this) {
+                        // Another app took the focus for good, so the next start() has to request it again
+                        abandonAudioFocus()
+                    }
+                }
+            }
+        audioFocusChangeListener = listener
         val result =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val request =
@@ -344,21 +348,21 @@ class ExpoSpeechService(
                                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build(),
-                        ).setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                        ).setOnAudioFocusChangeListener(listener, mainHandler)
                         .build()
                 audioFocusRequest = request
                 audioManager.requestAudioFocus(request)
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
-                    audioFocusChangeListener,
+                    listener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE,
                 )
             }
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (!hasAudioFocus) {
-            audioFocusRequest = null
+            clearAudioFocusState()
         }
         log("Audio focus request granted: $hasAudioFocus")
     }
@@ -368,17 +372,22 @@ class ExpoSpeechService(
         if (!hasAudioFocus) {
             return
         }
-        hasAudioFocus = false
         val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (audioManager != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
             } else {
                 @Suppress("DEPRECATION")
-                audioManager.abandonAudioFocus(audioFocusChangeListener)
+                audioFocusChangeListener?.let { audioManager.abandonAudioFocus(it) }
             }
         }
+        clearAudioFocusState()
+    }
+
+    private fun clearAudioFocusState() {
+        hasAudioFocus = false
         audioFocusRequest = null
+        audioFocusChangeListener = null
     }
 
     private fun createSpeechIntent(options: SpeechRecognitionOptions): Intent {
