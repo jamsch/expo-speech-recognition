@@ -292,28 +292,45 @@ class ExpoSpeechService(
             return
         }
         recognitionState = RecognitionState.STOPPING
+        // Capture the session this call is for. A start() can run before the post below executes
+        // (e.g. restarting from the "end" or "error" event) and must keep its own recognizer and recorder.
+        val endingSpeech = speech
+        val endingRecorder = audioRecorder
+        val endingFileStreamer = delayedFileStreamer
         mainHandler.post {
             if (onlyIfActive && speech == null) {
                 return@post
             }
             try {
-                speech?.cancel()
+                endingSpeech?.cancel()
             } catch (e: Exception) {
                 // do nothing
             }
             try {
-                speech?.destroy()
+                endingSpeech?.destroy()
             } catch (e: Throwable) {
                 // Ignore Android framework bug where unbindService throws IllegalArgumentException
             }
-            speech = null
-            stopRecording()
-            abandonAudioFocus()
-            soundState = SoundState.INACTIVE
+            // Only reset the shared state if no newer session has replaced the one that is ending
+            val replaced = speech !== endingSpeech
+            if (!replaced) {
+                speech = null
+            }
+            if (audioRecorder === endingRecorder) {
+                stopRecording()
+            }
+            if (!replaced) {
+                abandonAudioFocus()
+                soundState = SoundState.INACTIVE
+            }
             sendEvent("end", null)
-            recognitionState = state
-            delayedFileStreamer?.close()
-            delayedFileStreamer = null
+            if (!replaced) {
+                recognitionState = state
+            }
+            endingFileStreamer?.close()
+            if (delayedFileStreamer === endingFileStreamer) {
+                delayedFileStreamer = null
+            }
         }
     }
 
